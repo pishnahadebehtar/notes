@@ -1,7 +1,7 @@
 {
   "name": "voice-notes-fa",
   "private": true,
-  "homepage": "https://behtaramozeshe.github.io/note",
+  "homepage": "https://pishnahadebehtar.github.io/note",
   "version": "0.0.0",
   "type": "module",
   "scripts": {
@@ -9,8 +9,8 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-      "predeploy": "npm run build",   
-    "deploy": "gh-pages -d dist"    
+    "predeploy": "npm run build",
+    "deploy": "gh-pages -d dist"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
