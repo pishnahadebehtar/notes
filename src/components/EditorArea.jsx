@@ -13,6 +13,7 @@ import DownloadIcon from "@mui/icons-material/Download";
 import SyncIcon from "@mui/icons-material/Sync";
 import AutoFixHighIcon from "@mui/icons-material/AutoFixHigh";
 import StopIcon from "@mui/icons-material/Stop";
+import MicIcon from "@mui/icons-material/Mic"; // <--- Imported
 
 export default function EditorArea({
   content,
@@ -20,24 +21,28 @@ export default function EditorArea({
   onSync,
   onSave,
   onExport,
+
+  // Magic AI Edit
   onVoiceEdit,
   isEditingRecording,
   isEditingProcessing,
+
+  // Simple Transcription (NEW)
+  onEditorTranscribe,
+  isEditorTranscribing,
+  isEditorTranscribingProcessing,
 }) {
   return (
-    // ROOT CONTAINER:
-    // 1. overflowY: 'auto' -> Enables scrolling for the whole tab
-    // 2. height: '100%' -> Fits within the App content area (below header)
     <Box
       sx={{
         height: "100%",
         overflowY: "auto",
         bgcolor: "#121212",
         px: 2,
-        pb: 5, // Extra padding at bottom for comfortable scrolling
+        pb: 5,
       }}
     >
-      {/* Toolbar - Scrolls with the page */}
+      {/* Toolbar */}
       <Box
         sx={{
           my: 2,
@@ -48,10 +53,11 @@ export default function EditorArea({
           flexWrap: "wrap",
         }}
       >
-        {/* 1. Magic Mic */}
+        {/* 1. Magic Mic (AI Edit) */}
         <Tooltip title={isEditingRecording ? "توقف" : "ویرایش هوشمند با صدا"}>
           <IconButton
             onClick={onVoiceEdit}
+            disabled={isEditorTranscribing} // Disable if other mic is active
             sx={{
               bgcolor: isEditingRecording ? "#d32f2f" : "#2c2c2c",
               color: isEditingRecording ? "white" : "#FFC400",
@@ -64,7 +70,7 @@ export default function EditorArea({
                 ? "0 0 15px rgba(244, 67, 54, 0.6)"
                 : "none",
               transition: "all 0.3s ease",
-              order: { xs: 1, sm: 0 },
+              opacity: isEditorTranscribing ? 0.3 : 1,
             }}
           >
             {isEditingProcessing ? (
@@ -77,7 +83,39 @@ export default function EditorArea({
           </IconButton>
         </Tooltip>
 
-        {/* 2. Update Button */}
+        {/* 2. Transcription Mic (NEW) - Appends Text */}
+        <Tooltip
+          title={isEditorTranscribing ? "توقف" : "تایپ صوتی (اضافه به متن)"}
+        >
+          <IconButton
+            onClick={onEditorTranscribe}
+            disabled={isEditingRecording} // Disable if other mic is active
+            sx={{
+              bgcolor: isEditorTranscribing ? "#d32f2f" : "#2c2c2c",
+              color: isEditorTranscribing ? "white" : "#29b6f6", // Light Blue for distinction
+              width: 56,
+              height: 56,
+              borderRadius: "50%",
+              border: "1px solid #444",
+              "&:hover": { bgcolor: isEditorTranscribing ? "#b71c1c" : "#444" },
+              boxShadow: isEditorTranscribing
+                ? "0 0 15px rgba(244, 67, 54, 0.6)"
+                : "none",
+              transition: "all 0.3s ease",
+              opacity: isEditingRecording ? 0.3 : 1,
+            }}
+          >
+            {isEditorTranscribingProcessing ? (
+              <CircularProgress size={24} color="inherit" />
+            ) : isEditorTranscribing ? (
+              <StopIcon sx={{ fontSize: 30 }} />
+            ) : (
+              <MicIcon sx={{ fontSize: 28 }} />
+            )}
+          </IconButton>
+        </Tooltip>
+
+        {/* 3. Update Button */}
         <Button
           variant="outlined"
           onClick={onSync}
@@ -96,7 +134,7 @@ export default function EditorArea({
           بروزرسانی
         </Button>
 
-        {/* 3. Save Button */}
+        {/* 4. Save Button */}
         <Button
           variant="contained"
           onClick={onSave}
@@ -115,7 +153,7 @@ export default function EditorArea({
           ذخیره
         </Button>
 
-        {/* 4. Export Button */}
+        {/* 5. Export Button */}
         <Button
           variant="contained"
           onClick={onExport}
@@ -131,23 +169,26 @@ export default function EditorArea({
             flexGrow: { xs: 1, sm: 0 },
           }}
         >
-          دانلود فایل
+          دانلود
         </Button>
       </Box>
 
-      {/* EDITOR PAPER - The "Big Page" */}
+      {/* EDITOR PAPER */}
       <Paper
         elevation={3}
         sx={{
-          // Min Height 100vh -> Forces the container to scroll
           minHeight: "100vh",
           borderRadius: "28px",
           bgcolor: "#1e1e1e",
           border: "1px solid #333",
           display: "flex",
           flexDirection: "column",
-          opacity: isEditingProcessing ? 0.6 : 1,
-          pointerEvents: isEditingProcessing ? "none" : "auto",
+          opacity:
+            isEditingProcessing || isEditorTranscribingProcessing ? 0.6 : 1,
+          pointerEvents:
+            isEditingProcessing || isEditorTranscribingProcessing
+              ? "none"
+              : "auto",
           transition: "opacity 0.3s",
           mb: 4,
         }}
@@ -159,6 +200,8 @@ export default function EditorArea({
           placeholder={
             isEditingProcessing
               ? "هوش مصنوعی در حال ویرایش متن شماست..."
+              : isEditorTranscribingProcessing
+              ? "در حال تبدیل گفتار به متن..."
               : "متن نهایی..."
           }
           value={content}
@@ -166,16 +209,15 @@ export default function EditorArea({
           InputProps={{ disableUnderline: true }}
           sx={{
             flex: 1,
-            p: 4, // Bigger internal padding
+            p: 4,
             "& .MuiInputBase-root": {
-              alignItems: "flex-start", // Start text at top
+              alignItems: "flex-start",
               color: "#e0e0e0",
-              fontSize: "1.25rem", // Slightly bigger text for readability
+              fontSize: "1.25rem",
               lineHeight: 2,
             },
-            // Force the textarea to take up the full parent height
             "& .MuiInputBase-input": {
-              minHeight: "85vh !important", // Ensures huge typing area
+              minHeight: "85vh !important",
             },
           }}
         />
