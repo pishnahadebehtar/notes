@@ -422,6 +422,7 @@ function App() {
         bgcolor: "#121212",
       }}
     >
+      تست کردکم
       <HistoryAccordion
         historyList={historyList}
         isOpen={isHistoryOpen}
