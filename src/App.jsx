@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Box, Container, Typography } from "@mui/material";
 import NoteAddIcon from "@mui/icons-material/NoteAdd";
 
@@ -15,6 +15,9 @@ import MainHeader from "./components/MainHeader";
 import ChatArea from "./components/ChatArea";
 import EditorArea from "./components/EditorArea";
 import TabPanel from "./components/TabPanel";
+
+// --- CONSTANTS ---
+const LS_PREFIX = "note_twin_"; // Prefix for Local Storage keys
 
 function App() {
   // --- STATE ---
@@ -40,9 +43,45 @@ function App() {
   const [isEditingRecording, setIsEditingRecording] = useState(false);
   const [isEditingProcessing, setIsEditingProcessing] = useState(false);
 
+  // NEW: Editor Transcription State
+  const [isEditorTranscribingProcessing, setIsEditorTranscribingProcessing] =
+    useState(false);
+
+  // --- REFS (For Auto-Save Logic) ---
+  const editorContentRef = useRef(editorContent);
+  const titleInputRef = useRef(titleInput);
+  const motherNoteRef = useRef(motherNote);
+
+  useEffect(() => {
+    editorContentRef.current = editorContent;
+    titleInputRef.current = titleInput;
+    motherNoteRef.current = motherNote;
+  }, [editorContent, titleInput, motherNote]);
+
   // --- HOOKS ---
   const chatRecorder = useAudioRecorder();
   const editRecorder = useAudioRecorder();
+  const transcribeRecorder = useAudioRecorder(); // <--- NEW RECORDER
+
+  // --- LOGIC: Local Storage "Twin" Auto-Saver ---
+  useEffect(() => {
+    const intervalId = setInterval(() => {
+      const currentNote = motherNoteRef.current;
+
+      if (currentNote && currentNote.$id) {
+        const storageKey = `${LS_PREFIX}${currentNote.$id}`;
+        const twinData = {
+          $id: currentNote.$id,
+          title: titleInputRef.current,
+          content: editorContentRef.current,
+          lastUpdated: Date.now(),
+        };
+        localStorage.setItem(storageKey, JSON.stringify(twinData));
+      }
+    }, 2000);
+
+    return () => clearInterval(intervalId);
+  }, []);
 
   // --- LOGIC: History ---
   useEffect(() => {
@@ -64,22 +103,44 @@ function App() {
   const triggerHistoryRefresh = () => setHistoryRefreshTrigger((v) => v + 1);
 
   const handleSelectHistoryItem = (item) => {
+    const storageKey = `${LS_PREFIX}${item.$id}`;
+    const localDataString = localStorage.getItem(storageKey);
+
     setMotherNote(item);
-    setTitleInput(item.title);
-    setIsTitleSaved(true);
-    setEditorContent(item.content || "");
     setTabIndex(0);
     setIsHistoryOpen(false);
+
+    if (localDataString) {
+      const localData = JSON.parse(localDataString);
+      setTitleInput(localData.title || item.title);
+      setIsTitleSaved(true);
+      setEditorContent(localData.content || "");
+    } else {
+      setTitleInput(item.title);
+      setIsTitleSaved(true);
+      setEditorContent(item.content || "");
+
+      const initialTwinData = {
+        $id: item.$id,
+        title: item.title,
+        content: item.content || "",
+        lastUpdated: Date.now(),
+      };
+      localStorage.setItem(storageKey, JSON.stringify(initialTwinData));
+    }
   };
 
   const handleDeleteHistoryItem = async (e, id) => {
     e.stopPropagation();
     if (!confirm("آیا حذف شود؟")) return;
+
     await databases.deleteDocument(
       APPWRITE_CONFIG.DATABASE_ID,
       APPWRITE_CONFIG.COLLECTION_ID_MOTHER,
       id
     );
+    localStorage.removeItem(`${LS_PREFIX}${id}`);
+
     triggerHistoryRefresh();
     if (motherNote && motherNote.$id === id) handleNewSession();
   };
@@ -119,6 +180,18 @@ function App() {
       setMotherNote(res);
       setEditorContent("");
       setIsTitleSaved(true);
+
+      const storageKey = `${LS_PREFIX}${res.$id}`;
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          $id: res.$id,
+          title: titleInput,
+          content: "",
+          lastUpdated: Date.now(),
+        })
+      );
+
       triggerHistoryRefresh();
     } catch (e) {
       console.error(e);
@@ -147,12 +220,14 @@ function App() {
       setNotes((prev) => [...prev, noteRes]);
 
       const newContent = editorContent ? editorContent + "\n\n" + text : text;
+
       const motherRes = await databases.updateDocument(
         APPWRITE_CONFIG.DATABASE_ID,
         APPWRITE_CONFIG.COLLECTION_ID_MOTHER,
         motherNote.$id,
         { content: newContent }
       );
+
       setMotherNote(motherRes);
       setEditorContent(newContent);
     } catch (e) {
@@ -160,7 +235,7 @@ function App() {
     }
   };
 
-  // --- FIX 1: Chat Voice Logic uses FUNCTION_ID_TRANSCRIPTION ---
+  // --- LOGIC: Audio Actions ---
   const handleChatVoice = async () => {
     if (chatRecorder.isRecording) {
       setIsChatProcessing(true);
@@ -169,7 +244,6 @@ function App() {
         try {
           const base64Audio = await blobToBase64(audioBlob);
           const execution = await functions.createExecution(
-            // 👇 UPDATED HERE: Uses correct ID from config
             APPWRITE_CONFIG.FUNCTION_ID_TRANSCRIPTION,
             JSON.stringify({ audio: base64Audio, mimeType: audioBlob.type }),
             false,
@@ -190,7 +264,6 @@ function App() {
     }
   };
 
-  // --- FIX 2: Magic Editor Logic uses FUNCTION_ID_EDIT ---
   const handleVoiceEdit = async () => {
     if (!motherNote) return alert("لطفا ابتدا یک یادداشت ایجاد کنید.");
 
@@ -204,7 +277,6 @@ function App() {
           const base64Audio = await blobToBase64(audioBlob);
 
           const execution = await functions.createExecution(
-            // 👇 UPDATED HERE: Uses correct ID from config
             APPWRITE_CONFIG.FUNCTION_ID_EDIT,
             JSON.stringify({
               audio: base64Audio,
@@ -241,6 +313,45 @@ function App() {
     }
   };
 
+  // --- NEW LOGIC: Simple Transcription for Editor ---
+  const handleEditorTranscription = async () => {
+    if (!motherNote) return alert("لطفا ابتدا یک یادداشت ایجاد کنید.");
+
+    if (transcribeRecorder.isRecording) {
+      setIsEditorTranscribingProcessing(true);
+      const { audioBlob } = await transcribeRecorder.stopRecording();
+
+      if (audioBlob) {
+        try {
+          const base64Audio = await blobToBase64(audioBlob);
+          const execution = await functions.createExecution(
+            APPWRITE_CONFIG.FUNCTION_ID_TRANSCRIPTION,
+            JSON.stringify({ audio: base64Audio, mimeType: audioBlob.type }),
+            false,
+            "/",
+            "POST",
+            { "Content-Type": "application/json" }
+          );
+          const response = JSON.parse(execution.responseBody);
+
+          if (response.success) {
+            // Append result to Editor Content
+            setEditorContent((prev) => {
+              // Add a space if there is already text
+              return prev ? prev + " " + response.message : response.message;
+            });
+          }
+        } catch (e) {
+          console.error(e);
+          alert("خطا در تبدیل صدا به متن");
+        }
+      }
+      setIsEditorTranscribingProcessing(false);
+    } else {
+      transcribeRecorder.startRecording();
+    }
+  };
+
   // --- LOGIC: Editor Actions ---
   const handleSync = async () => {
     if (!motherNote) return;
@@ -250,8 +361,26 @@ function App() {
         APPWRITE_CONFIG.COLLECTION_ID_MOTHER,
         motherNote.$id
       );
-      setEditorContent(res.content);
-      setMotherNote(res);
+
+      if (
+        confirm(
+          "آیا مطمئن هستید؟ این کار تغییرات ذخیره نشده را با نسخه دیتابیس جایگزین می‌کند."
+        )
+      ) {
+        setEditorContent(res.content);
+        setMotherNote(res);
+
+        const storageKey = `${LS_PREFIX}${res.$id}`;
+        localStorage.setItem(
+          storageKey,
+          JSON.stringify({
+            $id: res.$id,
+            title: res.title,
+            content: res.content,
+            lastUpdated: Date.now(),
+          })
+        );
+      }
     } catch (e) {
       console.error(e);
     }
@@ -259,11 +388,26 @@ function App() {
 
   const handleSaveEditor = async () => {
     if (!motherNote) return;
-    await databases.updateDocument(
+
+    const updatedNote = await databases.updateDocument(
       APPWRITE_CONFIG.DATABASE_ID,
       APPWRITE_CONFIG.COLLECTION_ID_MOTHER,
       motherNote.$id,
       { content: editorContent }
+    );
+
+    setMotherNote(updatedNote);
+    alert("یادداشت در دیتابیس ذخیره شد.");
+
+    const storageKey = `${LS_PREFIX}${updatedNote.$id}`;
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        $id: updatedNote.$id,
+        title: titleInput,
+        content: editorContent,
+        lastUpdated: Date.now(),
+      })
     );
   };
 
@@ -345,9 +489,14 @@ function App() {
                 onSync={handleSync}
                 onSave={handleSaveEditor}
                 onExport={() => exportToWord(motherNote.title, editorContent)}
+                // AI Edit Props
                 onVoiceEdit={handleVoiceEdit}
                 isEditingRecording={isEditingRecording}
                 isEditingProcessing={isEditingProcessing}
+                // Transcribe Props (NEW)
+                onEditorTranscribe={handleEditorTranscription}
+                isEditorTranscribing={transcribeRecorder.isRecording}
+                isEditorTranscribingProcessing={isEditorTranscribingProcessing}
               />
             </TabPanel>
           </>
